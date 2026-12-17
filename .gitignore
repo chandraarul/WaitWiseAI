@@ -1,0 +1,80 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Frontend dependencies and builds
+node_modules/
+dist/
+build/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Generated datasets and temporary outputs
+data/processed/*
+
+# --------------------------------------------------
+# GTFS source data
+# Download instructions are in data/README.md.
+# The raw feed is not committed: licence terms must
+# be verified before redistribution, and stop_times.txt
+# may exceed GitHub's 50 MB file-size limit.
+# --------------------------------------------------
+data/raw/
+
+# --------------------------------------------------
+# Runtime community-report storage
+# Created automatically on first POST /reports.
+# Contains user-submitted observations; must not be
+# committed to version control.
+# --------------------------------------------------
+backend/community_reports.json
+
+# --------------------------------------------------
+# Backend test-run artefacts
+# Output files captured during pytest runs.
+# --------------------------------------------------
+backend/*_output.txt
+backend/*_test_results.txt
+
+# --------------------------------------------------
+# Backend development-convenience scripts
+# One-off runner scripts used during development;
+# not part of the application or test suite.
+# --------------------------------------------------
+backend/run_regression.py
+backend/run_tests.py
+backend/run_tests.ps1
+backend/run_trust_tests.py
+
+# --------------------------------------------------
+# Miscellaneous backend artefacts created during audit
+# --------------------------------------------------
+backend/size_check.py
+backend/backend_files.txt
+backend/starlette_ver.txt

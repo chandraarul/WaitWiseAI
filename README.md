@@ -91,7 +91,7 @@ All endpoints are documented interactively at `http://localhost:8000/docs` (Swag
 | `POST` | `/decision/evaluate` | Evaluate WAIT or SWITCH for a chosen journey index. Returns the action, reasons, weather context and active community reports for the origin stop. |
 | `GET` | `/stops/search` | Case-insensitive partial search over Delhi GTFS stop names. Params: `q` (required), `limit` (1–200, default 10). |
 | `GET` | `/stops/nearby` | Find stops within a radius of a GPS coordinate, ordered by distance. Params: `latitude`, `longitude` (required); `radius_km` (default 2.0, max 50); `limit` (default 10, max 200). |
-| `POST` | `/reports` | Submit an anonymous community disruption report. Categories: `BUS_MISSING`, `STOP_SKIPPED`, `CROWDING`, `ROUTE_DISRUPTION`, `POOR_VISIBILITY`. Reports expire after 90 minutes by default (max 8 hours). Returns HTTP 201. |
+| `POST` | `/reports` | Submit an anonymous community disruption report. Categories: `BUS_MISSING`, `STOP_SKIPPED`, `CROWDING`, `ROUTE_DISRUPTION`, `POOR_VISIBILITY`. Reports expire after 90 minutes by default; the caller may request up to 480 minutes (8 hours). Returns HTTP 201. |
 | `GET` | `/reports` | Retrieve non-expired community reports. Optional filters: `route_id`, `stop_id`. Results are newest-first. |
 | `GET` | `/reports/{report_id}/trust-score` | Calculate the heuristic TrustScore (0–100) for a specific report, using its freshness, completeness and corroboration by other active reports. |
 
@@ -253,7 +253,7 @@ The system cannot determine whether a bus that has already departed its schedule
 The weather service classifies environmental conditions as `low`, `moderate` or `high` risk. A `high` risk rating means conditions are adverse; it does not confirm that a specific bus is delayed. Weather context appears in the decision response as explanatory information and does not change the WAIT/SWITCH action.
 
 **Community reports are unverified observations.**
-Any commuter can submit a report anonymously. A single report does not confirm a service disruption. Multiple reports for the same route/stop increase TrustScore but do not prove a disruption because multiple reports may originate from the same person.
+Any commuter can submit a report anonymously. A single report does not confirm a service disruption. Multiple reports for the same route/stop increase TrustScore but do not prove a disruption because multiple reports may originate from the same person. Reports are stored in `backend/community_reports.json`, which is created automatically on the first submission and excluded from Git.
 
 **TrustScore is a heuristic, not a calibrated probability.**
 TrustScore (0–100) reflects report freshness, location completeness and corroboration count. It is not a statistically trained model and does not produce a probability that a disruption has occurred. A score of 80 does not mean there is an 80% chance the bus is missing.

@@ -40,7 +40,7 @@ Weather and community reports provide **context** alongside the recommendation. 
 | GTFS stop search by name | `stop_service.search_stops()` |
 | Nearby-stop lookup by GPS coordinate (Haversine) | `stop_service.get_stops_nearby()` |
 | CORS middleware with configurable allowed origins | `main.py` |
-| React/Vite single-page application for commuters | `frontend/src/` — 7 components, mobile-responsive |
+| React/Vite single-page application for commuters | `frontend/src/` — 5 components, responsive styling implemented (manual browser verification pending) |
 | Full pytest suite — 607 tests, 17 subtests, zero failures | `backend/test_*.py` |
 
 ---
@@ -51,7 +51,7 @@ Weather and community reports provide **context** alongside the recommendation. 
 frontend/                  ← React/Vite SPA (implemented)
   src/
     App.tsx                ← Root component: Plan → Pick → Decide flow
-    styles.css             ← Dark-theme stylesheet, mobile-responsive
+    styles.css             ← Dark-theme stylesheet, responsive styling implemented (manual browser verification pending)
     api/client.ts          ← Typed fetch wrappers for all backend endpoints
     api/types.ts           ← TypeScript interfaces mirroring backend schemas
     components/

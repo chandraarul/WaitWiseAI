@@ -1,6 +1,6 @@
 # WaitWise AI — Intelligent Winter Commute Companion
 
-WaitWise AI helps Delhi-NCR commuters make a faster, better-informed decision during winter disruptions: **stay and wait** for the current bus, or **switch** to a better alternative. The backend is a fully-tested REST API built on FastAPI, powered by the Delhi GTFS schedule, real-time weather data and community-sourced disruption reports.
+WaitWise AI helps Delhi-NCR commuters make a faster, better-informed decision during winter disruptions: **stay and wait** for the current bus, or **switch** to a better alternative. The system is a fully-tested FastAPI backend paired with a React/Vite frontend, powered by the Delhi GTFS schedule, real-time weather data and community-sourced disruption reports.
 
 ---
 
@@ -33,27 +33,40 @@ Weather and community reports provide **context** alongside the recommendation. 
 | Direct and one-transfer journey search | `journey_service.py`, `journey_planner.py`, `transfer_planner.py` |
 | Scheduled ETA enrichment (countdown, feasibility, status) | `eta_service.py` |
 | WAIT / SWITCH / INSUFFICIENT_DATA decision engine | `decision_engine.py` |
+| Multi-criterion alternative ranking (arrival saving, departure wait, transfer penalty, weather-risk discount) | `decision_engine.py` — `_score_alternative()`, `_find_best_alternative()` |
 | Real-time Delhi weather and environmental risk classification | `weather_service.py` → Open-Meteo API |
 | Anonymous community disruption report submission and retrieval | `community_service.py` |
 | Heuristic TrustScore for community reports (0–100) | `trust_score.py` |
 | GTFS stop search by name | `stop_service.search_stops()` |
 | Nearby-stop lookup by GPS coordinate (Haversine) | `stop_service.get_stops_nearby()` |
 | CORS middleware with configurable allowed origins | `main.py` |
-| Full pytest suite — 551 tests, 17 subtests, zero failures | `backend/test_*.py` |
+| React/Vite single-page application for commuters | `frontend/src/` — 7 components, mobile-responsive |
+| Full pytest suite — 607 tests, 17 subtests, zero failures | `backend/test_*.py` |
 
 ---
 
 ## Architecture
 
 ```
-frontend/              ← Planned (not yet implemented)
+frontend/                  ← React/Vite SPA (implemented)
+  src/
+    App.tsx                ← Root component: Plan → Pick → Decide flow
+    styles.css             ← Dark-theme stylesheet, mobile-responsive
+    api/client.ts          ← Typed fetch wrappers for all backend endpoints
+    api/types.ts           ← TypeScript interfaces mirroring backend schemas
+    components/
+      StopSearchField.tsx  ← Debounced name search + GPS nearby lookup
+      JourneyList.tsx      ← Journey cards with scheduled times and Decide CTA
+      DecisionCard.tsx     ← WAIT/SWITCH verdict, journey comparison, weather, reports
+      CommunityReports.tsx ← Report submission form and active-report list
+      TrustScoreDetails.tsx← Lazily-fetched per-report TrustScore breakdown
 backend/
   main.py              ← FastAPI app: CORS, all endpoints
   journey_service.py   ← Combines direct + transfer journey search
   journey_planner.py   ← Direct GTFS journey search
   transfer_planner.py  ← One-transfer GTFS journey search
   eta_service.py       ← Scheduled countdown enrichment
-  decision_engine.py   ← WAIT / SWITCH decision rules
+  decision_engine.py   ← WAIT / SWITCH decision rules + multi-criterion ranking
   weather_service.py   ← Open-Meteo weather + risk classification
   community_service.py ← Report storage and retrieval (local JSON)
   trust_score.py       ← Heuristic reliability score for reports
@@ -97,6 +110,7 @@ All endpoints are documented interactively at `http://localhost:8000/docs` (Swag
 ### Requirements
 
 - Python **3.14.2** (the version on which the test suite passes; any Python ≥ 3.10 with `zoneinfo` and `match` support should work — verify before use)
+- Node.js **≥ 18** and npm (for the frontend)
 - The Delhi GTFS dataset placed at `data/raw/Version1/` (see [data/README.md](data/README.md))
 
 ### Create and activate a virtual environment
@@ -127,6 +141,13 @@ Installed packages:
 | `numpy` | ≥ 1.24 | Numerical support for pandas |
 
 No other packages are required. The weather service uses Python's built-in `urllib`. Haversine distance uses `math`.
+
+### Install frontend dependencies
+
+```bash
+cd frontend
+npm install
+```
 
 ---
 
@@ -165,6 +186,24 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 ---
 
+## Starting the Frontend
+
+```bash
+cd frontend
+npm run dev
+```
+
+The dev server starts at `http://localhost:5173`. The backend must be running at `http://localhost:8000` for all API calls to succeed.
+
+To build for production:
+
+```bash
+npm run build
+# Output is in frontend/dist/
+```
+
+---
+
 ## Running the Tests
 
 ```bash
@@ -173,7 +212,7 @@ cd backend
 python -m pytest . --tb=short -q
 ```
 
-Expected result: **551 passed, 17 subtests passed** (as of the last full regression run). The suite includes unit tests for all services and API integration tests for all endpoints.
+Expected result: **607 passed, 17 subtests passed** (551 existing tests + 56 new tests covering `journey_planner.py` and the multi-criterion ranking engine). The suite includes unit tests for all services and API integration tests for all endpoints.
 
 To run a single test file:
 
@@ -222,14 +261,14 @@ TrustScore (0–100) reflects report freshness, location completeness and corrob
 **Community reports do not influence the WAIT/SWITCH decision calculation.**
 Active reports at the origin stop are retrieved and included in the decision response as contextual information. The WAIT/SWITCH recommendation itself is computed solely from scheduled journey timing. This is an intentional current-state limitation — connecting report signals to the decision logic is planned.
 
+**Multi-criterion ranking is a heuristic, not a trained model.**
+The alternative-ranking engine scores candidates by arrival improvement, departure-wait penalty, transfer complexity and weather-risk discount. The weights are hand-tuned constants, not learned from historical outcome data. The ranking selects the best available alternative; it does not predict which bus will actually arrive first.
+
 ---
 
 ## Planned Components
 
 The following are **planned** and not yet implemented.
-
-**Frontend (planned)**
-A React/Vite single-page application for commuters. The backend CORS configuration is already set to `http://localhost:5173` for local development. The `frontend/` directory is scaffolded but empty.
 
 **AI / ML / Data Science (planned, feasibility assessed, not implemented)**
 
@@ -237,7 +276,6 @@ A React/Vite single-page application for commuters. The backend CORS configurati
 |---|---|
 | Weather-based disruption risk classification | Feasible with historical weather + confirmed disruption event labels. Input feature pipeline already exists in `weather_service.py`. |
 | NLP classification of community report descriptions | Feasible with the existing `description` field. A lightweight classifier could auto-validate categories at submission time. |
-| Explainable alternative-journey ranking | Achievable with richer heuristic scoring of departure wait, transfer complexity, weather risk and report signals — no ML required. |
 | Actual bus-delay prediction | Requires a real-time vehicle location feed (GTFS-RT) or historical actual-arrival archives. Neither is currently available. This capability is not planned until the data problem is resolved. |
 
 **AWS deployment (planned)**

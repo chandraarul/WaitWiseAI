@@ -77,6 +77,56 @@ DEFAULT_DEPARTED_UNCERTAINTY_MINS: float = 20.0
 
 
 # --------------------------------------------------
+# MULTI-CRITERION RANKING WEIGHTS
+# --------------------------------------------------
+# These weights govern _score_alternative().  All are exposed as module-level
+# constants so they can be audited, overridden in tests, and documented.
+#
+# The scoring formula for a candidate alternative j against selected journey s:
+#
+#   score(j) =
+#       WEIGHT_ARRIVAL_IMPROVEMENT * arrival_improvement_mins(s, j)
+#     - WEIGHT_DEPARTURE_WAIT      * max(0, mins_to_departure(j))
+#     - PENALTY_TRANSFER           * is_one_transfer(j)
+#     + WEATHER_WAIT_DISCOUNT      * max(0, mins_to_departure(j))  [if HIGH risk]
+#
+# Higher score → better alternative.
+#
+# Criterion 1 — Arrival improvement (minutes saved vs selected journey).
+#   Positive reward.  Primary driver.
+WEIGHT_ARRIVAL_IMPROVEMENT: float = 2.0
+
+# Criterion 2 — Departure wait penalty (minutes until alternative departs).
+#   A candidate that departs in 20 min is penalised relative to one that
+#   departs in 5 min, so the commuter does not needlessly stand longer.
+#   Applied only to the alternative's own wait; the selected journey's wait
+#   is already captured by trigger 7b in decide_wait_or_switch().
+WEIGHT_DEPARTURE_WAIT: float = 1.0
+
+# Criterion 3 — One-transfer penalty (flat deduction, in score units).
+#   Reflects the extra complexity and reliability risk of a transfer.
+#   Direct journeys are preferred when scores are otherwise close.
+#   Not applied when the SELECTED journey is also a one-transfer; in that
+#   case both are equally complex and the penalty would be misleading.
+PENALTY_TRANSFER: float = 5.0
+
+# Criterion 4 — Weather-risk departure-wait discount.
+#   When weather risk is HIGH, standing at a stop for N minutes is riskier
+#   than in clear conditions.  The discount increases the effective cost of
+#   a long departure wait under adverse weather.  Applied as an ADDITIONAL
+#   per-minute penalty on top of WEIGHT_DEPARTURE_WAIT — it multiplies the
+#   existing wait penalty rather than replacing it.
+#
+#   Only HIGH risk triggers this; MODERATE does not because visibility ≥ 500m
+#   is uncomfortable but not exposure-threatening.
+#
+#   IMPORTANT: this criterion affects which alternative RANKS BEST among
+#   candidates that have already passed the min_improvement_mins threshold.
+#   It never claims a bus is delayed.  It is an environmental context signal.
+WEATHER_WAIT_DISCOUNT: float = 0.5
+
+
+# --------------------------------------------------
 # INTERNAL HELPERS
 # --------------------------------------------------
 
@@ -209,11 +259,189 @@ def _extract_weather_context(weather: Optional[Dict[str, Any]]) -> Dict[str, Any
     }
 
 
+def _score_alternative(
+    alt_row: pd.Series,
+    arrival_improvement_mins: float,
+    selected_is_transfer: bool,
+    weather_risk: Optional[str],
+) -> tuple[float, List[str]]:
+    """
+    Compute a composite ranking score and a list of human-readable reason
+    fragments for one candidate alternative journey.
+
+    Parameters
+    ----------
+    alt_row : pd.Series
+        One row from the enriched DataFrame (the candidate alternative).
+    arrival_improvement_mins : float
+        How many minutes earlier this alternative arrives vs the selected
+        journey.  Must be ≥ min_improvement_mins before this is called.
+    selected_is_transfer : bool
+        Whether the selected (reference) journey is itself a one-transfer.
+        When True, the transfer penalty is not applied to transfer alternatives
+        because both journeys carry equivalent complexity.
+    weather_risk : str or None
+        Current weather risk level ("low", "moderate", "high", or None).
+        Only "high" risk activates the departure-wait weather discount.
+
+    Returns
+    -------
+    (score, reason_fragments)
+        score           – higher is better; used only for ranking among
+                          candidates that have already passed the
+                          min_improvement_mins threshold.
+        reason_fragments – short strings explaining each scoring component;
+                           included in the best_alternative response so the
+                           commuter can see why this option was chosen.
+
+    Scoring is deterministic: same inputs always produce the same score.
+    It is a heuristic, not a calibrated probability.
+    """
+    reasons: List[str] = []
+    score: float = 0.0
+
+    # --- Criterion 1: arrival improvement ---------------------------------
+    score += WEIGHT_ARRIVAL_IMPROVEMENT * arrival_improvement_mins
+    reasons.append(
+        f"Arrives {arrival_improvement_mins:.0f} min earlier "
+        f"(+{WEIGHT_ARRIVAL_IMPROVEMENT * arrival_improvement_mins:.1f} pts)."
+    )
+
+    # --- Criterion 2: departure wait penalty ------------------------------
+    # alt_row["mins_to_departure"] is the scheduled minutes until this
+    # alternative departs.  A candidate that departs soon is better.
+    alt_mtd = _safe_float(alt_row.get("mins_to_departure"))
+    if alt_mtd is not None and alt_mtd > 0:
+        wait_penalty = WEIGHT_DEPARTURE_WAIT * alt_mtd
+        score -= wait_penalty
+        reasons.append(
+            f"Departs in {alt_mtd:.0f} min "
+            f"(−{wait_penalty:.1f} pts departure-wait penalty)."
+        )
+
+        # --- Criterion 4: weather-risk wait discount ----------------------
+        # HIGH weather risk makes standing at a stop longer genuinely
+        # worse.  Apply an additional per-minute penalty on the wait.
+        # DOES NOT imply the bus is delayed; it is an environmental signal.
+        if weather_risk == "high" and alt_mtd is not None and alt_mtd > 0:
+            weather_penalty = WEATHER_WAIT_DISCOUNT * alt_mtd
+            score -= weather_penalty
+            reasons.append(
+                f"Weather risk HIGH: additional wait-time penalty "
+                f"(−{weather_penalty:.1f} pts). "
+                "This reflects environmental conditions only, "
+                "not bus delay information."
+            )
+
+    # --- Criterion 3: one-transfer penalty --------------------------------
+    # Applied only when the selected journey is NOT a transfer; if the
+    # commuter is already on a transfer journey, switching to another
+    # transfer is not additionally penalised.
+    is_transfer = str(alt_row.get("journey_type", "")) == "one_transfer"
+    if is_transfer and not selected_is_transfer:
+        score -= PENALTY_TRANSFER
+        reasons.append(
+            f"One-transfer journey (−{PENALTY_TRANSFER:.0f} pts complexity penalty). "
+            "Transfer adds reliability risk vs a direct option."
+        )
+
+    return score, reasons
+
+
 def _find_best_alternative(
     enriched: pd.DataFrame,
     selected_index: int,
     min_improvement_mins: float,
+    weather_risk: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
+    """
+    Find the best feasible alternative to the journey at *selected_index*
+    using multi-criterion ranking.
+
+    **Eligibility gate (unchanged from original):**
+    An alternative must be feasible and arrive at least *min_improvement_mins*
+    earlier than the selected journey.
+
+    **Tie-breaking / ranking (new):**
+    Among all qualifying alternatives, the one with the highest composite
+    score from ``_score_alternative()`` is chosen.  The score weighs
+    arrival improvement, departure wait, transfer type and (under high
+    weather risk) the extra exposure cost of a longer wait.
+
+    When multiple candidates are exactly tied on composite score (e.g. two
+    otherwise identical journeys), the one with the lower DataFrame index
+    is returned, making the result deterministic.
+
+    Returns a dict with "index", "summary", "arrival_improvement_mins"
+    and "ranking_reasons" keys, or None.
+    """
+    try:
+        selected_row = enriched.iloc[selected_index]
+    except IndexError:
+        return None
+
+    selected_arr_dt = selected_row.get("arrival_datetime")
+    selected_is_transfer = (
+        str(selected_row.get("journey_type", "")) == "one_transfer"
+    )
+
+    # Collect all qualifying candidates with their scores.
+    candidates: List[Dict[str, Any]] = []
+
+    for i, (_, row) in enumerate(enriched.iterrows()):
+        if i == selected_index:
+            continue
+        if not _safe_bool(row.get("is_feasible")):
+            continue
+
+        alt_arr_dt = row.get("arrival_datetime")
+        if alt_arr_dt is None or selected_arr_dt is None:
+            continue
+
+        # Compute arrival improvement.
+        try:
+            improvement = (selected_arr_dt - alt_arr_dt).total_seconds() / 60.0
+        except TypeError:
+            sel_mta = _safe_float(selected_row.get("mins_to_arrival"))
+            alt_mta = _safe_float(row.get("mins_to_arrival"))
+            if sel_mta is None or alt_mta is None:
+                continue
+            improvement = sel_mta - alt_mta
+
+        if improvement < min_improvement_mins:
+            continue
+
+        score, ranking_reasons = _score_alternative(
+            row,
+            improvement,
+            selected_is_transfer,
+            weather_risk,
+        )
+        candidates.append({
+            "index":               i,
+            "arr_dt":              alt_arr_dt,
+            "arrival_improvement": improvement,
+            "score":               score,
+            "ranking_reasons":     ranking_reasons,
+        })
+
+    if not candidates:
+        return None
+
+    # Sort: highest score first; ties broken by lower DataFrame index
+    # (deterministic — earlier rows in the GTFS-ordered results win).
+    candidates.sort(key=lambda c: (-c["score"], c["index"]))
+    best = candidates[0]
+
+    best_row = enriched.iloc[best["index"]]
+    improvement_mins = best["arrival_improvement"]
+
+    return {
+        "index":                  best["index"],
+        "summary":                _journey_summary(best_row),
+        "arrival_improvement_mins": round(improvement_mins, 1),
+        "ranking_reasons":        best["ranking_reasons"],
+    }
     """
     Find the best feasible alternative to the journey at *selected_index*.
 
@@ -510,6 +738,10 @@ def decide_wait_or_switch(
             "max_wait_mins":             max_wait_mins,
             "min_improvement_mins":      min_improvement_mins,
             "departed_uncertainty_mins": departed_uncertainty_mins,
+            "weight_arrival_improvement": WEIGHT_ARRIVAL_IMPROVEMENT,
+            "weight_departure_wait":      WEIGHT_DEPARTURE_WAIT,
+            "penalty_transfer":          PENALTY_TRANSFER,
+            "weather_wait_discount":     WEATHER_WAIT_DISCOUNT,
         },
         "data_limitations": data_limitations,
     }
@@ -589,7 +821,8 @@ def decide_wait_or_switch(
     # ------------------------------------------------------------------
 
     best_alt = _find_best_alternative(
-        enriched_journeys, selected_index, min_improvement_mins
+        enriched_journeys, selected_index, min_improvement_mins,
+        weather_risk=weather_ctx.get("risk_level"),
     )
 
     # Update base_return with the found alternative.
@@ -626,6 +859,12 @@ def decide_wait_or_switch(
 
     if switch_triggers:
         reasons = switch_triggers
+        # Include multi-criterion ranking explanation when available.
+        if best_alt is not None and best_alt.get("ranking_reasons"):
+            reasons.append(
+                "Ranking factors: "
+                + " ".join(best_alt["ranking_reasons"])
+            )
         # Add weather context note (non-causal).
         if weather_ctx["available"] and weather_ctx["risk_level"] in ("moderate", "high"):
             reasons.append(

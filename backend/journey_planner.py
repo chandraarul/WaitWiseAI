@@ -1,6 +1,6 @@
 
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, time as dtime, timedelta
 import pandas as pd
 
 
@@ -406,7 +406,7 @@ def time_to_seconds(value):
 def service_datetime(service_date, seconds):
     """Convert GTFS service time into a datetime."""
 
-    midnight = datetime.combine(service_date, time.min)
+    midnight = datetime.combine(service_date, dtime.min)
 
     return midnight + timedelta(seconds=int(seconds))
 def find_direct_journeys_data(

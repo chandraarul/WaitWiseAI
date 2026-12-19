@@ -859,12 +859,6 @@ def decide_wait_or_switch(
 
     if switch_triggers:
         reasons = switch_triggers
-        # Include multi-criterion ranking explanation when available.
-        if best_alt is not None and best_alt.get("ranking_reasons"):
-            reasons.append(
-                "Ranking factors: "
-                + " ".join(best_alt["ranking_reasons"])
-            )
         # Add weather context note (non-causal).
         if weather_ctx["available"] and weather_ctx["risk_level"] in ("moderate", "high"):
             reasons.append(

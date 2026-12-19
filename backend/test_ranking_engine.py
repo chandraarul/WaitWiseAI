@@ -366,8 +366,11 @@ class TestDecideWithRanking(unittest.TestCase):
         df = _make_df(selected, alt)
         result = decide_wait_or_switch(df, selected_index=0, weather=_low_weather())
         self.assertEqual(result["action"], ACTION_SWITCH)
-        combined = " ".join(result["reasons"])
-        self.assertIn("Ranking factors", combined)
+        # ranking_reasons are on best_alternative, not duplicated in reasons
+        self.assertIsNotNone(result["best_alternative"])
+        ranking = result["best_alternative"].get("ranking_reasons", [])
+        self.assertGreater(len(ranking), 0)
+        self.assertTrue(any("earlier" in r or "pts" in r for r in ranking))
 
     def test_thresholds_used_contains_new_ranking_weights(self):
         selected = _make_journey(dep_offset_mins=10, duration_mins=60)

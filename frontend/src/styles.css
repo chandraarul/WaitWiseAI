@@ -800,6 +800,19 @@ body {
   margin-left: 2px;
 }
 
+/* Ranking explanation list inside the alternative compare column */
+.ranking-reasons {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.ranking-reasons li {
+  margin-bottom: 3px;
+}
+
 /* Single-journey summary (WAIT with no alternative) */
 .journey-summary-solo {
   margin-top: 18px;

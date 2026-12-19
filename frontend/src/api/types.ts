@@ -181,6 +181,7 @@ export interface BestAlternative {
   index: number;
   summary: JourneySummary;
   arrival_improvement_mins: number | null;
+  ranking_reasons: string[];
 }
 
 export interface WeatherContext {
@@ -229,6 +230,10 @@ export interface DecisionResponse {
     max_wait_mins: number;
     min_improvement_mins: number;
     departed_uncertainty_mins: number;
+    weight_arrival_improvement: number;
+    weight_departure_wait: number;
+    penalty_transfer: number;
+    weather_wait_discount: number;
   };
   data_limitations: string[];
   community_reports: CommunityReport[];

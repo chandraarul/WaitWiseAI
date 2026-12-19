@@ -158,6 +158,13 @@ export default function DecisionCard({ decision }: DecisionCardProps) {
                     </span>
                   )}
                 </div>
+                {alt.ranking_reasons.length > 0 && (
+                  <ul className="ranking-reasons">
+                    {alt.ranking_reasons.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
           ) : sel ? (

@@ -171,12 +171,15 @@ EC2 instance
 
 ## 10. Screenshots
 
-### Landing page
+### Landing Page
 
-![Landing page](images/landing1.png)
+![Landing page — hero](images/landing1.png)
 *The entry point for commuters — headline, three feature cards, and a "Plan my journey" call to action.*
 
-### Journey Planner
+![Landing page — features section](images/landing2.png)
+*Feature-card section explaining the three signals: Delhi bus schedule, live weather risk, and commuter reports.*
+
+### Journey Planning
 
 ![Journey planner — stop search](images/planjourney1.png)
 *Searching for origin and destination stops by name (debounced GTFS search).*
@@ -184,7 +187,10 @@ EC2 instance
 ![Journey planner — journey results](images/planjourney2.png)
 *Scheduled journey options with departure/arrival times, duration, and a "Should I wait or switch?" trigger.*
 
-### WAIT / SWITCH Decision
+![Journey planner — journey selected](images/planjourney3.png)
+*A journey selected and ready for the WAIT/SWITCH evaluation.*
+
+### WAIT / SWITCH Decisions
 
 ![WAIT recommendation](images/decision1.png)
 *A WAIT verdict: no feasible alternative arrives meaningfully earlier; the selected journey is confirmed.*
@@ -194,18 +200,33 @@ EC2 instance
 
 ### Community Reports
 
-![Community reports page](images/report1.png)
-*Anonymous commuter observations — submit a report or browse active reports with TrustScore breakdowns.*
+![Community reports — active reports](images/report1.png)
+*Anonymous commuter observations — browse active reports with TrustScore breakdowns.*
+
+![Community reports — submission form](images/report2.png)
+*Submitting an anonymous disruption report with an optional route and stop ID.*
+
+![Community reports — TrustScore detail](images/report3.png)
+*Expanded TrustScore breakdown: freshness, corroboration, and completeness components.*
 
 ### How It Works
 
-![How it works page](images/how1.png)
+![How it works — recommendations explained](images/how1.png)
 *Plain-language explanation of WAIT, SWITCH and INSUFFICIENT_DATA; data sources; and honest limitations.*
+
+![How it works — data sources table](images/how2.png)
+*Data-sources section: Delhi GTFS schedule, Open-Meteo weather, and community reports.*
+
+![How it works — limitations](images/how3.png)
+*Honest limitations section — no live bus tracking, unverified reports, heuristic ranking.*
 
 ### AWS Deployment
 
 ![EC2 instance running Docker Compose](images/EC2.png)
 *The EC2 instance serving WaitWise AI via Docker Compose.*
+
+![EC2 instance detail view](images/instance1.png)
+*EC2 instance detail — instance type, public IP, and running state.*
 
 ![EC2 Instances console](images/Instances.png)
 *AWS EC2 Instances console showing the running deployment.*

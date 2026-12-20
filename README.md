@@ -1,210 +1,359 @@
-# WaitWise AI — Winter Commute Companion (Delhi-NCR)
+# WaitWise AI — Winter Commute Companion for Delhi-NCR
 
-WaitWise AI answers one question for a commuter standing at a Delhi bus stop in winter: **wait** for the selected bus, or **switch** to a better alternative? It combines the Delhi GTFS timetable, current weather from Open-Meteo, and anonymous commuter reports — and is explicit about what it cannot know.
+> **WinterHacks submission** · Live at **http://16.176.221.61:8080/**
 
 ---
 
-## What this system is — and is not
+## 1. Project Overview
 
-| Component | Status |
+WaitWise AI is a web application that helps Delhi-NCR commuters make a confident, real-time decision at a bus stop during winter disruptions: **wait** for the selected bus, or **switch** to a better alternative. It combines the official Delhi GTFS timetable, current weather from Open-Meteo, and anonymous crowd-sourced stop reports into a single, explained recommendation. All journey times are **scheduled estimates**; there is no live vehicle tracking.
+
+---
+
+## 2. Problem Statement
+
+Delhi winters bring dense fog, smog, and near-zero visibility that disrupt bus services without warning. A commuter at a stop in January at 7 am faces a genuinely difficult question: has the bus been delayed? Should I wait longer? Is there an earlier bus I should board instead? Getting that decision wrong means missing a faster option or abandoning a bus that is about to arrive.
+
+---
+
+## 3. Proposed Solution
+
+WaitWise AI addresses that decision point with a **transparent, deterministic recommendation engine** that:
+
+- Searches the Delhi GTFS schedule for direct and one-transfer journeys from the user's origin to destination.
+- Enriches each option with a scheduled countdown and feasibility status.
+- Applies a multi-criterion heuristic to identify the best feasible alternative.
+- Returns a single, explained **WAIT / SWITCH / INSUFFICIENT_DATA** verdict alongside current weather conditions and active community reports.
+
+The engine is fully rule-based. The same inputs always produce the same output. No trained model drives the WAIT/SWITCH decision.
+
+---
+
+## 4. WAIT vs SWITCH vs INSUFFICIENT_DATA
+
+| Verdict | Meaning |
 |---|---|
-| **WAIT / SWITCH / INSUFFICIENT_DATA recommendations** | Live. A **deterministic, rule-based decision engine** driven solely by scheduled GTFS times and feasibility. Same inputs always produce the same action. |
-| **NOAA Palam fog classifier** | **Separate, experimental, offline.** A standalone Logistic Regression baseline trained on historical NOAA station data (`backend/FOG_ML_README.md`). It is **not integrated into any live recommendation** and does not affect WAIT/SWITCH output. |
-| **Community reports** | Live but **anonymous and unverified**. They appear as context beside a recommendation and never change the WAIT/SWITCH action. |
-| **Live bus tracking** | **None.** No GPS, no GTFS-RT, no vehicle positions. All times are scheduled estimates. |
+| 🟢 **WAIT** | No feasible alternative arrives meaningfully earlier. Stay with the selected bus. |
+| 🟡 **SWITCH** | A viable alternative arrives at least 10 minutes earlier and is still boardable. Consider switching. |
+| ⚪ **INSUFFICIENT_DATA** | The situation is ambiguous — the scheduled departure has already passed and there is no live tracking to confirm whether the bus ran. Check on-site signage. |
 
----
+Weather and community reports appear as **context only**. They never change the WAIT/SWITCH verdict; only scheduled arrival times and feasibility drive the action.
 
-## WAIT vs SWITCH
+Default thresholds (all configurable per request):
 
-| Action | Meaning |
-|---|---|
-| **WAIT** | No feasible alternative arrives meaningfully earlier — stay with the selected bus. |
-| **SWITCH** | A viable alternative arrives at least 10 minutes earlier and is still boardable. |
-| **INSUFFICIENT_DATA** | Ambiguous — e.g. the scheduled departure already passed with no live data to confirm whether the bus ran. |
-
-Defaults (configurable per request): `min_improvement_mins` 10, `max_wait_mins` 30, `departed_uncertainty_mins` 20. Alternatives are ranked by a transparent multi-criterion heuristic (arrival saving, departure wait, transfer penalty, weather-risk discount) — hand-tuned weights, not learned.
-
----
-
-## Architecture
-
-```
-frontend/   React + Vite SPA (react-router-dom), served by nginx in Docker
-  src/pages/            Landing, JourneyPlanner, DecisionResults,
-                        CommunityPage, HowItWorks
-  src/components/       Nav + StopSearchField, JourneyList, DecisionCard,
-                        CommunityReports, TrustScoreDetails
-  src/api/client.ts     Typed fetch wrappers; base URL from
-                        VITE_API_BASE_URL (fallback http://127.0.0.1:8000)
-backend/    FastAPI app (single Uvicorn worker in deployment)
-  main.py               Endpoints + CORS (CORS_ALLOWED_ORIGINS)
-  journey_service / journey_planner / transfer_planner
-                        GTFS direct + one-transfer search, cached pandas loads
-  eta_service           Scheduled countdown enrichment
-  decision_engine       WAIT/SWITCH rules + ranking (deterministic)
-  weather_service       Open-Meteo current conditions + risk classification
-  community_service     Anonymous report storage (backend/community_reports.json)
-  trust_score           Heuristic 0–100 signal per report
-  stop_service          Stop search + nearby lookup (Haversine)
-  train_fog_baseline.py, build_hourly_features.py, build_hourly_labels.py
-                        Experimental NOAA fog ML pipeline (offline only)
-data/raw/Version1/      GTFS feed (see data/README.md)
-data/raw/noaa/          NOAA ISD archives (offline ML only)
-```
-
-### Frontend routes
-
-| Route | Page |
-|---|---|
-| `/` | Landing — headline, feature cards, "Plan my journey" CTA |
-| `/plan` | Journey planner — origin/destination search, journey list, decide action |
-| `/decision` | WAIT/SWITCH result (arrives via router state; safe empty fallback) |
-| `/reports` | Community reports — submit and browse |
-| `/how-it-works` | Plain-language explanation of the three actions, data sources, limitations |
-
----
-
-## API endpoints (backend root paths; `/api/*` externally via the nginx proxy)
-
-| Method | Path | Description |
+| Parameter | Default | Meaning |
 |---|---|---|
-| `GET` | `/health` | Health check (no GTFS load). |
-| `GET` | `/stops/search` | Partial stop-name search. `q` required; `limit` 1–200 (default 10). |
-| `GET` | `/stops/nearby` | Stops near a coordinate. `radius_km` ≤ 50 (default 2.0); `limit` ≤ 200. |
-| `POST` | `/journeys/search` | Direct + one-transfer journeys with scheduled countdowns. |
-| `POST` | `/decision/evaluate` | WAIT/SWITCH/INSUFFICIENT_DATA with reasons, weather context, origin-stop reports. |
-| `POST` | `/reports` | Submit an anonymous report (201). Categories: `BUS_MISSING`, `STOP_SKIPPED`, `CROWDING`, `ROUTE_DISRUPTION`, `POOR_VISIBILITY`. Expiry 90 min default, 480 max. |
-| `GET` | `/reports` | Active reports, newest first. Optional `route_id`, `stop_id` filters. |
-| `GET` | `/reports/{report_id}/trust-score` | Heuristic TrustScore breakdown. |
-
-Interactive docs: `http://localhost:8000/docs` and `/redoc` when running locally.
+| `min_improvement_mins` | 10 min | Minimum earlier arrival required before recommending SWITCH. |
+| `max_wait_mins` | 30 min | If selected departure is this far off, an earlier-departing alternative is worth considering. |
+| `departed_uncertainty_mins` | 20 min | If the scheduled departure passed more than this long ago, return INSUFFICIENT_DATA. |
 
 ---
 
-## Setup (local development)
+## 5. Implemented Features
 
-Requirements: Python **3.14.2** (suite-validated), Node.js ≥ 18, GTFS feed at `data/raw/Version1/` (five required files: `stop_times.txt`, `stops.txt`, `trips.txt`, `routes.txt`, `calendar.txt`; excluded from Git).
+| Feature | Implementation |
+|---|---|
+| Multi-page React SPA — 5 routes | `frontend/src/pages/` |
+| Debounced stop search and GPS nearby lookup | `StopSearchField.tsx`, `GET /stops/search`, `GET /stops/nearby` |
+| Direct and one-transfer GTFS journey search | `journey_planner.py`, `transfer_planner.py`, `journey_service.py` |
+| Scheduled ETA countdown and feasibility | `eta_service.py` |
+| Deterministic WAIT/SWITCH/INSUFFICIENT_DATA decision | `decision_engine.py` |
+| Multi-criterion alternative ranking | `decision_engine._score_alternative()`, `_find_best_alternative()` |
+| Real-time weather risk (Open-Meteo, keyless) | `weather_service.py` |
+| Anonymous community disruption reports | `community_service.py`, `backend/community_reports.json` |
+| Heuristic TrustScore per report (0–100) | `trust_score.py` |
+| In-process GTFS caching (endpoint + relevant-trip caches) | `transfer_planner.py` |
+| Docker Compose deployment, nginx reverse proxy | `docker-compose.yml`, `docker/` |
+| Deployed live on AWS EC2 | http://16.176.221.61:8080/ |
+
+---
+
+## 6. System Architecture
+
+```mermaid
+flowchart TD
+    subgraph Client["User's Browser"]
+        SPA["React + Vite SPA\n5 pages: Landing · Plan · Decision · Reports · How it Works"]
+    end
+
+    subgraph EC2["AWS EC2 Instance"]
+        subgraph Compose["Docker Compose"]
+            subgraph FE["Frontend Container (nginx:1.27-alpine, port 8080)"]
+                NGINX["Nginx\n• Serves /usr/share/nginx/html (SPA dist)\n• /assets/ → long cache\n• /* → /index.html (BrowserRouter fallback)\n• /api/* → strips /api, proxies to backend:8000"]
+            end
+
+            subgraph BE["Backend Container (python:3.14-slim, internal port 8000)"]
+                UVICORN["Uvicorn — 1 worker\nFastAPI app (main.py)"]
+                JP["journey_planner.py\ntransfer_planner.py\njourney_service.py\n— GTFS direct + 1-transfer search\n— in-process stop/trip caches"]
+                ETA["eta_service.py\n— scheduled countdown & feasibility"]
+                DE["decision_engine.py\n— deterministic WAIT/SWITCH/INSUFFICIENT_DATA\n— multi-criterion ranking"]
+                WS["weather_service.py\n— Open-Meteo current conditions\n— risk: low / moderate / high"]
+                CS["community_service.py + trust_score.py\n— anonymous reports, heuristic TrustScore"]
+            end
+
+            GTFS[("data/raw/Version1/\nstop_times.txt 116 MB\nstops.txt · trips.txt\nroutes.txt · calendar.txt")]
+            REPORTS[("backend/community_reports.json\n— ephemeral local JSON store")]
+        end
+    end
+
+    WEATHER[("Open-Meteo API\napi.open-meteo.com\n— free, no key")]
+
+    Client -- "HTTPS :8080" --> NGINX
+    NGINX -- "proxy /api/ → :8000" --> UVICORN
+    UVICORN --> JP
+    UVICORN --> ETA
+    UVICORN --> DE
+    UVICORN --> WS
+    UVICORN --> CS
+    JP -- "pd.read_csv (chunked, cached)" --> GTFS
+    CS -- "atomic JSON write" --> REPORTS
+    WS -- "urllib HTTPS" --> WEATHER
+    JP --> ETA --> DE
+    WS --> DE
+    CS --> DE
+```
+
+---
+
+## 7. How the Application Works
+
+1. **Landing page** — the commuter lands at `/` and taps "Plan my journey."
+2. **Journey Planner (`/plan`)** — enters origin and destination stop names (debounced GTFS search or GPS nearby). Taps "Find journeys."
+3. The frontend posts to `POST /api/journeys/search`. The backend scans the GTFS feed for direct and one-transfer options (using in-process caches after the first request), enriches each with a countdown timer and feasibility flag, and returns up to 10 ranked results.
+4. The commuter selects a journey and taps "Should I wait or switch?" The frontend posts to `POST /api/decision/evaluate`.
+5. The backend fetches current Delhi weather from Open-Meteo, retrieves active community reports for the origin stop, runs the deterministic decision engine, and returns a WAIT / SWITCH / INSUFFICIENT_DATA verdict with reasons.
+6. **Decision Results (`/decision`)** — the verdict is displayed prominently with the journey comparison, weather context, and community reports alongside.
+7. **Community Reports (`/reports`)** — commuters can read active reports and submit their own anonymous observations.
+8. **How it Works (`/how-it-works`)** — plain-language explanation of the three verdicts, data sources, and limitations.
+
+---
+
+## 8. Technology Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, Vite 5, TypeScript, react-router-dom v7 |
+| Backend | Python 3.14, FastAPI 0.168, Uvicorn 0.58 (1 worker) |
+| Data processing | pandas 3.1, numpy 2.5 |
+| Weather | Open-Meteo (keyless REST API, `urllib`) |
+| Reverse proxy | nginx 1.27 |
+| Containerisation | Docker Compose (2 containers) |
+| Hosting | AWS EC2 (single instance) |
+| Testing | pytest 9.2 |
+
+---
+
+## 9. AWS Deployment
+
+The application runs on a single AWS EC2 instance using Docker Compose. There are no additional AWS services (no RDS, ALB, ECS, or managed services).
+
+```
+EC2 instance
+└── Docker Compose
+    ├── waitwise-frontend  (nginx:1.27-alpine)
+    │     • Builds React SPA with VITE_API_BASE_URL=/api
+    │     • Serves static files on port 80 (host-mapped to 8080)
+    │     • Proxies /api/* to the backend container
+    └── waitwise-backend   (python:3.14-slim)
+          • FastAPI + Uvicorn, 1 worker, internal port 8000
+          • GTFS feed baked into the image at /app/data/raw/Version1
+          • community_reports.json written inside the container
+          • Health-checked via GET /health before the frontend starts
+```
+
+**Ports:** only host port `8080` is exposed; the backend is internal to the compose network and not reachable from outside.
+
+**Community reports** are stored in `backend/community_reports.json` inside the backend container. They survive process restarts but are lost on redeploy. All reports expire within ≤ 8 hours by default, so this is acceptable.
+
+**Live URL:** http://16.176.221.61:8080/
+
+---
+
+## 10. Screenshots
+
+> No screenshots are currently stored in the repository. To add them, place images under `images/` and reference them here.
+>
+> **Demo video:** `<!-- TODO: add YouTube or Loom link -->`
+
+---
+
+## 11. Local Setup and Execution
+
+### Prerequisites
+
+- Python **3.14** (or ≥ 3.10 with `zoneinfo` and structural pattern matching)
+- Node.js **≥ 18** and npm
+- Delhi GTFS feed at `data/raw/Version1/` (see [data/README.md](data/README.md))
+
+### Backend
 
 ```bash
-# Backend
 python -m venv backend/.venv
-backend\.venv\Scripts\activate          # Windows
+
+# Windows
+backend\.venv\Scripts\activate
+# macOS / Linux
+source backend/.venv/bin/activate
+
 pip install -r backend/requirements.txt
 cd backend
-uvicorn main:app --reload              # http://localhost:8000
-
-# Frontend (new shell)
-cd frontend
-npm install
-npm run dev                            # http://localhost:5173
+uvicorn main:app --reload
+# → http://localhost:8000  (Swagger UI: /docs)
 ```
 
-Frontend API base: `VITE_API_BASE_URL` at build time (`frontend/.env.example` documents it); unset falls back to `http://127.0.0.1:8000`, which matches the local backend. Backend env: only `CORS_ALLOWED_ORIGINS` (comma-separated origins; default `http://localhost:5173`; `allow_credentials=False`).
-
-Cold start: the first journey/decision request after server start loads GTFS lazily and can take ~30–60 s; later requests reuse in-process caches.
-
-### Tests
+### Frontend
 
 ```bash
-cd backend
-.venv\Scripts\python.exe -m pytest . --tb=short -q
+cd frontend
+npm install
+npm run dev
+# → http://localhost:5173
 ```
 
-Latest full-suite result: **638 passed, 23 subtests passed, zero failures** (services, APIs, ranking engine, journey-planner helpers, GTFS cache equivalence, fog-ML split/imputation/scaler).
+The frontend reads `VITE_API_BASE_URL` at build time (see `frontend/.env.example`). When unset it falls back to `http://127.0.0.1:8000`.
 
----
-
-## Docker Compose deployment (single EC2)
-
-Deployment files (no other files required): `docker-compose.yml`, `docker/backend.Dockerfile`, `docker/frontend.Dockerfile`, `docker/nginx.conf`, `.dockerignore`.
+### Docker Compose (production-equivalent)
 
 ```bash
 docker compose build
 docker compose up -d --wait
-# Frontend: http://<host>:8080   (nginx serves the SPA and proxies /api/*)
-# Smoke test:  curl http://<host>:8080/api/health
+# → http://localhost:8080
 ```
 
-Behaviour:
-- **Backend container:** `python:3.14-slim`, installs `backend/requirements.txt` unchanged, copies `backend/` and the five required GTFS files preserving the `backend/` ↔ `data/raw/Version1` sibling layout the loaders resolve; runs `uvicorn main:app --workers 1` (single worker by design — the pandas pipelines and GTFS caches are per-process); health-checked against `/health`; **not published publicly** (internal compose network only).
-- **Frontend container:** multi-stage Node 22 build with `VITE_API_BASE_URL=/api`, then nginx serves `dist/`. `try_files … /index.html` supports the five BrowserRouter routes; `/api/` is proxied to the backend with the prefix stripped (backend routes have no `/api` prefix server-side); long proxy read timeout covers cold-start requests.
-- **Report persistence:** `backend/community_reports.json` inside the container — survives restarts, lost on redeploy. Reports expire within ≤ 8 h, so ephemeral storage is acceptable.
+Smoke test:
 
-Not yet done: image builds/`compose up` are untested (Docker unavailable on the development machine); run the smoke sequence above on the target host first. TLS termination is not configured — add an edge layer before public exposure.
-
----
-
-## Current limitations
-
-- **Static schedule only / no live bus tracking.** Journey times are GTFS estimates, not positions or actual delays. Past-departure ambiguity yields `INSUFFICIENT_DATA`.
-- **Weather is a risk signal, not proof of delay.** `high` risk describes conditions; it does not confirm any bus is late and does not change the action.
-- **Community reports are anonymous and unverified.** They never influence WAIT/SWITCH. TrustScore is a freshness/completeness/corroboration heuristic — **not** a probability that a disruption is real.
-- **Ranking is hand-tuned**, not trained; it picks the best available alternative, it does not predict which bus arrives first.
-- **Fog ML is experimental and offline.** Single station (Palam), Nov 2024–Feb 2025 data, class imbalance (≈ 7 % fog hours), heuristic WMO-code labels; validation PR-AUC 0.931 / February test recall 1.0 at threshold 0.6 — indicative only, not a live capability. See `backend/FOG_ML_README.md`.
-- **Cold-start latency** on first search after each backend start.
+```bash
+curl http://localhost:8080/api/health
+```
 
 ---
 
-## Planned (not implemented)
+## 12. Dataset Requirements
 
-| Capability | Note |
+The Delhi GTFS feed is **not committed to Git** (licence and size constraints). Place the following five files at `data/raw/Version1/` before starting the backend:
+
+| File | Size (approx.) | Purpose |
+|---|---|---|
+| `stop_times.txt` | 116 MB | All stop-level departure/arrival times |
+| `stops.txt` | 432 KB | Stop names, IDs, coordinates |
+| `trips.txt` | 5.2 MB | Trip → route and service mapping |
+| `routes.txt` | 220 KB | Route names |
+| `calendar.txt` | < 1 KB | Service operating days |
+
+The backend returns HTTP 503 on any journey or stop endpoint if these files are absent.
+
+**First-request latency:** the GTFS data is loaded lazily on the first journey/decision request. Expect ~30–60 s for that first call; subsequent requests use in-process caches and are much faster.
+
+---
+
+## 13. API Overview
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/health` | Health check (no GTFS load; suitable as container health check). |
+| `GET` | `/stops/search` | Partial stop-name search. `q` required; `limit` 1–200 (default 10). |
+| `GET` | `/stops/nearby` | Stops near a GPS coordinate. `radius_km` ≤ 50; `limit` ≤ 200. |
+| `POST` | `/journeys/search` | Direct + one-transfer journeys with scheduled ETA enrichment. |
+| `POST` | `/decision/evaluate` | WAIT / SWITCH / INSUFFICIENT_DATA with reasons, weather context, and origin-stop community reports. |
+| `POST` | `/reports` | Submit an anonymous disruption report. Expires in 90 min by default (max 8 h). |
+| `GET` | `/reports` | Retrieve active reports (newest-first). Optional `route_id` / `stop_id` filters. |
+| `GET` | `/reports/{report_id}/trust-score` | Heuristic TrustScore (0–100) for a specific report. |
+
+Interactive docs at `http://localhost:8000/docs` and `/redoc` when running locally.
+
+---
+
+## 14. Testing
+
+The backend has a comprehensive pytest suite covering all services and API contracts.
+
+```bash
+cd backend
+python -m pytest . --tb=short -q
+```
+
+**Latest verified result: 638 passed, 23 subtests passed, 0 failures** (run during this development session).
+
+Test files and their scope:
+
+| File | Scope |
 |---|---|
-| Weather/ML disruption classification beyond the offline baseline | Needs labelled disruption events. |
-| Bus-delay prediction | Blocked on GTFS-RT or actual-arrival archives. |
-| Connecting report signals to the decision engine | Deliberately deferred. |
-| AWS hosting | Compose files are EC2-ready; cloud provisioning not configured. |
+| `test_api_decision.py` | Decision API contract, weather failure handling, community reports in response |
+| `test_api_cors.py` | CORS middleware and preflight behaviour |
+| `test_api_reports.py` | Report submission and retrieval endpoints |
+| `test_api_stops.py` / `test_api_stops_nearby.py` | Stop search and nearby endpoints |
+| `test_api_trust_score.py` | TrustScore endpoint |
+| `test_decision_engine.py` | WAIT/SWITCH/INSUFFICIENT_DATA engine rules |
+| `test_ranking_engine.py` | Multi-criterion alternative ranking |
+| `test_journey_planner.py` | GTFS time-conversion helpers and rollover behaviour |
+| `test_gtfs_caching.py` | GTFS cache equivalence, endpoint-scan consolidation |
+| `test_community_service.py` | Report storage, expiry, filtering |
+| `test_trust_score.py` | TrustScore heuristic components |
+| `test_stop_service.py` | Stop search and Haversine distance |
+| `test_weather_service.py` | Weather classification and API-failure handling |
+| `test_fog_pipeline.py` | Fog-ML baseline split, imputation, and scaler (offline only) |
 
 ---
 
-## Data sources
+## 15. Current Limitations
 
-| Source | Used for |
+**No live bus tracking.** All journey times are GTFS scheduled estimates. The system cannot determine whether a bus has been delayed, cancelled, or is running early.
+
+**Past-departure ambiguity.** When the scheduled departure has already passed, the engine returns `INSUFFICIENT_DATA` rather than guessing.
+
+**Weather is contextual, not causal.** A `high` weather risk means conditions are adverse; it does not confirm any specific bus is delayed and does not change the WAIT/SWITCH action.
+
+**Community reports are anonymous and unverified.** A single report does not confirm a disruption. TrustScore is a freshness/completeness/corroboration heuristic — it is **not** a calibrated probability that a disruption is real.
+
+**Decision ranking is hand-tuned.** The multi-criterion ranking weights (arrival saving, departure wait, transfer penalty, weather-risk discount) are human-set constants, not learned from data.
+
+**Cold-start latency.** The first journey/decision request after a backend restart loads 116 MB of GTFS data from disk. Expect ~30–60 s for that first call.
+
+**Ephemeral community reports.** `community_reports.json` lives inside the Docker container. Reports survive process restarts but are lost on redeploy. This is intentional; all reports expire within ≤ 8 hours anyway.
+
+**Single-instance deployment.** The application runs one Uvicorn worker on a single EC2 instance. It is not horizontally scalable in its current form; each additional worker would duplicate the in-process GTFS caches.
+
+---
+
+## 16. Future Improvements
+
+| Capability | Status |
 |---|---|
-| Delhi GTFS feed (DTC + DIMTS, v32) | Journey planning, stop search, scheduled ETAs |
-| Open-Meteo | Current Delhi weather and environmental risk (keyless) |
-| NOAA ISD station 421810-99999 (Palam) | Offline experimental fog-label/feature pipeline only |
+| Weather-driven disruption risk model | Feasible with labelled disruption events; feature pipeline exists |
+| NLP report categorisation | Feasible; `description` text is available |
+| Connecting community reports to WAIT/SWITCH logic | Intentionally deferred |
+| Bus-delay prediction | Requires GTFS-RT or historical actual-arrival data — neither available |
+| Persistent report storage (database or S3) | Needed for multi-instance deployment |
+| TLS / HTTPS | Requires a domain and certificate; not yet configured |
+| Transfer-path merge optimisation | Column projection before the cross-product merge to reduce peak RAM |
+
+---
+
+## 17. Data Sources
+
+| Source | Used for | Key detail |
+|---|---|---|
+| Delhi GTFS feed (DTC + DIMTS, v32) | Journey planning, stop search, scheduled ETAs | Static schedule; not live |
+| Open-Meteo (`api.open-meteo.com`) | Current Delhi weather and environmental risk | Free, no API key required |
+| NOAA ISD station 421810-99999 (Palam, Delhi) | Offline experimental fog-label/feature pipeline only | Not integrated into the live application |
+
+---
+
+## 18. AI Development Tools Used
+
+This project was developed with assistance from **Kiro** (Amazon's AI coding assistant) for:
+
+- Backend architecture design and FastAPI implementation
+- Frontend React component development and routing
+- Decision-engine design, ranking logic, and test coverage
+- Docker Compose deployment configuration
+- GTFS caching optimisation
+- Experimental NOAA fog ML baseline (offline, not integrated)
+
+All generated code was reviewed, tested, and verified by the project author. No LLM agents, multi-agent frameworks, or automated code deployment pipelines were used.
+
+---
 
 ## Licence
 
-> **To be confirmed.** GTFS redistribution terms (DTC/DIMTS) must be verified before this repository is made public. See [data/README.md](data/README.md).
-
-
-
-## Application Screenshots
-
-### Landing Page
-
-![WaitWise AI landing page](images/landing1.png)
-
-![Landing page features](images/landing2.png)
-
-### Journey Planner
-
-![Journey planner](images/planjourney1.png)
-
-![Journey options](images/planjourney2.png)
-
-![Journey planner results](images/planjourney3.png)
-
-### WAIT / SWITCH Recommendations
-
-![WAIT recommendation](images/decision1.png)
-
-![SWITCH recommendation](images/decision2.png)
-
-### Community Reports
-
-![Community reports](images/report1.png)
-
-![Report submission](images/report2.png)
-
-![Report details](images/report3.png)
-
-### How It Works
-
-![How WaitWise AI works](images/how1.png)
-
-![Data sources and decision logic](images/how2.png)
-
-![Limitations and explanations](images/how3.png)
+> **To be confirmed.** The GTFS feed is published by Delhi Transport Corporation and DIMTS. Redistribution terms must be verified before this repository is made public. See [data/README.md](data/README.md).

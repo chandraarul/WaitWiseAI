@@ -24,6 +24,34 @@ MAX_RESULTS = 10
 
 
 # --------------------------------------------------
+# PERFORMANCE CACHES
+# --------------------------------------------------
+# The GTFS small frames (stops/trips/routes/calendar) are parsed once
+# and reused across requests.  The endpoint-rows cache holds, per
+# origin/destination stop pair, every stop_times row touching either
+# stop (one full pass over stop_times.txt instead of one per consumer).
+# The relevant-times cache holds, per (service_date, stop pair), the
+# full stop sequences of trips serving either endpoint — the second
+# full pass.  Together these cut the number of full stop_times scans
+# per journey search from six to (at most) three, and to zero for
+# repeated queries such as search-then-decide on the same pair.
+#
+# reload_data() clears every cache so tests can force a cold read.
+
+_DATA_CACHE = None
+_ENDPOINT_ROWS_CACHE = {}
+_RELEVANT_TIMES_CACHE = {}
+
+
+def reload_data():
+    """Drop all cached GTFS frames (used by tests to force cold reads)."""
+    global _DATA_CACHE
+    _DATA_CACHE = None
+    _ENDPOINT_ROWS_CACHE.clear()
+    _RELEVANT_TIMES_CACHE.clear()
+
+
+# --------------------------------------------------
 # GTFS TIME CONVERSION
 # Supports times such as 25:15:00
 # --------------------------------------------------
@@ -49,6 +77,16 @@ def service_datetime(service_date, gtfs_seconds):
 # --------------------------------------------------
 
 def load_data():
+    """Return (stops, trips, routes, calendar), parsed once and cached.
+
+    Subsequent calls return the same cached frames.  Tests can clear
+    the cache with reload_data().
+    """
+    global _DATA_CACHE
+
+    if _DATA_CACHE is not None:
+        return _DATA_CACHE
+
     required_files = [
         STOP_TIMES_FILE,
         STOPS_FILE,
@@ -89,7 +127,8 @@ def load_data():
         dtype={"service_id": str}
     )
 
-    return stops, trips, routes, calendar
+    _DATA_CACHE = (stops, trips, routes, calendar)
+    return _DATA_CACHE
 
 
 # --------------------------------------------------
@@ -122,13 +161,30 @@ def get_active_services(calendar, service_date):
 
 
 # --------------------------------------------------
-# READ STOP TIMES FOR ORIGIN AND DESTINATION
+# SHARED ENDPOINT STOP_TIMES SCAN
 # --------------------------------------------------
 
-def find_endpoint_times(origin_id, destination_id, active_trip_ids):
+def get_endpoint_stop_rows(origin_id, destination_id):
+    """
+    Return every stop_times row whose stop_id equals the origin or the
+    destination stop, for ALL trips, from a single cached pass over
+    stop_times.txt.
 
-    origin_parts = []
-    destination_parts = []
+    Both the direct-journey search and the transfer endpoint search
+    need exactly these rows; each previously performed its own full
+    chunked scan of the file.  Callers filter the returned frame by
+    their per-date active trip set in memory.
+
+    The result is cached per (origin, destination) pair.  reload_data()
+    clears the cache.
+    """
+    origin_id = str(origin_id)
+    destination_id = str(destination_id)
+
+    key = (origin_id, destination_id)
+    cached = _ENDPOINT_ROWS_CACHE.get(key)
+    if cached is not None:
+        return cached
 
     columns = [
         "trip_id",
@@ -137,6 +193,8 @@ def find_endpoint_times(origin_id, destination_id, active_trip_ids):
         "stop_id",
         "stop_sequence"
     ]
+
+    parts = []
 
     for chunk in pd.read_csv(
         STOP_TIMES_FILE,
@@ -147,33 +205,62 @@ def find_endpoint_times(origin_id, destination_id, active_trip_ids):
             "arrival_time": str,
             "departure_time": str
         },
-        chunksize=CHUNK_SIZE
+        chunksize=CHUNK_SIZE,
+        keep_default_na=False,
+        encoding="utf-8-sig"
     ):
-
         relevant = chunk[
-            chunk["trip_id"].isin(active_trip_ids)
+            chunk["stop_id"].isin([origin_id, destination_id])
         ]
 
-        origin_rows = relevant[
-            relevant["stop_id"] == origin_id
-        ]
+        if not relevant.empty:
+            parts.append(relevant)
 
-        destination_rows = relevant[
-            relevant["stop_id"] == destination_id
-        ]
+    if not parts:
+        rows = pd.DataFrame(columns=columns)
+    else:
+        rows = pd.concat(parts, ignore_index=True)
 
-        if not origin_rows.empty:
-            origin_parts.append(origin_rows)
+    _ENDPOINT_ROWS_CACHE[key] = rows
+    return rows
 
-        if not destination_rows.empty:
-            destination_parts.append(destination_rows)
 
-    if not origin_parts or not destination_parts:
+# --------------------------------------------------
+# READ STOP TIMES FOR ORIGIN AND DESTINATION
+# --------------------------------------------------
+
+def find_endpoint_times(origin_id, destination_id, active_trip_ids):
+    """
+    Return (origin_rows, destination_rows) for active trips only.
+
+    Uses the shared cached endpoint scan instead of a private full pass
+    over stop_times.txt.  Row content is identical to the previous
+    uncached implementation: rows for the two stops, restricted to the
+    supplied active trip set.
+    """
+    origin_id = str(origin_id)
+    destination_id = str(destination_id)
+
+    endpoint_rows = get_endpoint_stop_rows(origin_id, destination_id)
+
+    relevant = endpoint_rows[
+        endpoint_rows["trip_id"].isin(active_trip_ids)
+    ]
+
+    origin_rows = relevant[
+        relevant["stop_id"] == origin_id
+    ]
+
+    destination_rows = relevant[
+        relevant["stop_id"] == destination_id
+    ]
+
+    if origin_rows.empty or destination_rows.empty:
         return pd.DataFrame(), pd.DataFrame()
 
     return (
-        pd.concat(origin_parts, ignore_index=True),
-        pd.concat(destination_parts, ignore_index=True)
+        origin_rows.copy(),
+        destination_rows.copy()
     )
 
 
@@ -263,9 +350,23 @@ def find_one_transfer_journeys(
 
     relevant_trip_ids = first_trip_ids | second_trip_ids
 
-    all_times = load_relevant_stop_times(
-        relevant_trip_ids
+    # Cache the relevant-trips stop sequences per (service date, stop
+    # pair).  The trip set is a pure function of that key, so repeated
+    # queries — e.g. journey search followed by decision evaluation —
+    # skip the full stop_times pass entirely.
+    cache_key = (
+        service_date.isoformat(),
+        str(origin_id),
+        str(destination_id)
     )
+
+    if cache_key in _RELEVANT_TIMES_CACHE:
+        all_times = _RELEVANT_TIMES_CACHE[cache_key]
+    else:
+        all_times = load_relevant_stop_times(
+            relevant_trip_ids
+        )
+        _RELEVANT_TIMES_CACHE[cache_key] = all_times
 
     if all_times.empty:
         return []
@@ -389,6 +490,11 @@ def find_one_transfer_journeys(
         connections["first_trip_id"]
         != connections["second_trip_id"]
     ].copy()
+
+    # No surviving connections (e.g. every candidate transfer uses the
+    # same trip for both legs) — nothing to build durations from.
+    if connections.empty:
+        return []
 
     # Convert GTFS service times into actual datetimes.
 

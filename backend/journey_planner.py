@@ -3,6 +3,10 @@ from pathlib import Path
 from datetime import datetime, time as dtime, timedelta
 import pandas as pd
 
+# Shared, cached endpoint scan over stop_times.txt.  Importing the
+# transfer planner here is safe: it does not import this module.
+from transfer_planner import get_endpoint_stop_rows
+
 
 # ------------------------------------------
 # DATASET PATH
@@ -454,31 +458,27 @@ def find_direct_journeys_data(
         return pd.DataFrame()
 
     # Read only the two endpoint stops from stop_times.
+    #
+    # Uses the shared cached endpoint scan: one full pass over
+    # stop_times.txt per stop pair instead of one per direct search.
+    # Row content matches the previous private chunked scan exactly —
+    # rows for the two stops restricted to the active trip set — so the
+    # downstream journey construction below is unchanged.
 
-    selected_parts = []
+    endpoint_rows = get_endpoint_stop_rows(
+        origin_id,
+        destination_id
+    )
 
-    for chunk in pd.read_csv(
-        DATA_DIR / "stop_times.txt",
-        dtype=str,
-        keep_default_na=False,
-        usecols=[
-            "trip_id",
-            "arrival_time",
-            "departure_time",
-            "stop_id",
-            "stop_sequence"
-        ],
-        chunksize=250_000,
-        encoding="utf-8-sig"
-    ):
-
-        relevant = chunk[
-            chunk["stop_id"].isin([origin_id, destination_id])
-            & chunk["trip_id"].isin(active_trip_ids)
+    selected_parts = [
+        endpoint_rows[
+            endpoint_rows["trip_id"].isin(active_trip_ids)
         ]
+    ]
 
-        if not relevant.empty:
-            selected_parts.append(relevant)
+    selected_parts = [
+        part for part in selected_parts if not part.empty
+    ]
 
     if not selected_parts:
         return pd.DataFrame()

@@ -1,0 +1,42 @@
+# WaitWise AI — Docker build context excludes (shared by all services).
+# Keeps the context small and prevents venvs, node_modules, raw NOAA
+# archives and runtime artefacts from entering any image, while always
+# allowing the required GTFS files under data/raw/Version1.
+
+# Version control / IDE
+.git
+.gitignore
+
+# Python virtual environments and caches
+backend/.venv
+backend/.pytest_cache
+backend/__pycache__
+**/__pycache__
+*.pyc
+
+# Backend runtime artefacts (reports are per-deploy ephemeral by design)
+backend/community_reports.json
+
+# Backend audit/test output text files — keep requirements.txt only
+backend/*.txt
+!backend/requirements.txt
+
+# Frontend build inputs/outputs not needed inside images
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Raw NOAA archives and processed ML datasets — offline ML pipeline only
+data/raw/noaa
+data/processed
+
+# Unused GTFS feed members (never read by the application)
+data/raw/Version1/shapes.txt
+data/raw/Version1/feed_info.txt
+data/raw/Version1/agency.txt
+data/raw/Version1/__MACOSX
+
+# Docker/compose files themselves
+docker-compose.yml
+docker/
+.dockerignore

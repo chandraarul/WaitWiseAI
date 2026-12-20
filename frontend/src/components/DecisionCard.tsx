@@ -61,6 +61,42 @@ function timeAgo(iso: string): string {
   return `${Math.round(mins / 60)} h ago`;
 }
 
+/* ---------------------------------------------------------------------------
+   Plain-language presentation helpers
+   ---------------------------------------------------------------------------
+   The backend attaches ranking_reasons strings that include internal score
+   fragments such as "(+60.0 pts)" or "(-5.0 pts departure-wait penalty)".
+   Commuters should never see raw points, so the parenthetical score clauses
+   are stripped here — presentation only; the API contract is untouched. */
+
+const SCORE_PARENTHETICAL =
+  /\s*\([^)]*?[+\-\u2212]?\d+(?:\.\d+)?\s*(?:pts|points)[^)]*\)/gi;
+
+function plainReason(raw: string): string | null {
+  let s = raw.replace(SCORE_PARENTHETICAL, "");
+  s = s.replace(/\s{2,}/g, " ").trim();
+  if (!s) return null;
+  s = s.charAt(0).toUpperCase() + s.slice(1);
+  if (!/\.$/.test(s)) s += ".";
+  return s;
+}
+
+/* Whole-minute delta between two ISO datetimes, or null when unparsable. */
+function minutesBetween(
+  earlierIso: string | null | undefined,
+  laterIso: string | null | undefined
+): number | null {
+  if (!earlierIso || !laterIso) return null;
+  const a = new Date(earlierIso);
+  const b = new Date(laterIso);
+  if (isNaN(a.getTime()) || isNaN(b.getTime())) return null;
+  return Math.round((b.getTime() - a.getTime()) / 60000);
+}
+
+function plural(mins: number): string {
+  return Math.abs(mins) === 1 ? "minute" : "minutes";
+}
+
 /**
  * The primary WAIT/SWITCH recommendation card.
  *
@@ -77,6 +113,77 @@ export default function DecisionCard({ decision }: DecisionCardProps) {
   const wx = decision.weather_context;
   const sel = decision.selected_journey?.summary ?? null;
   const alt = decision.best_alternative;
+
+  /* ---------------------------------------------------------------------------
+     Single canonical arrival-difference figure for every user-facing surface
+     (heading chip, bullet list, plain-language note).
+
+     Source of truth: backend-provided arrival_improvement_mins (the value the
+     SWITCH decision itself was based on), rounded once with Math.round. When
+     the backend omits it, fall back to the departure/arrival datetime delta,
+     rounded the same way. No other rounding path is used for arrival text. */
+
+  const depDelta =
+    alt && sel
+      ? minutesBetween(sel.departure_datetime, alt.summary.departure_datetime)
+      : null; /* > 0 => alternative leaves later */
+
+  const arrivalFallback =
+    alt && sel
+      ? minutesBetween(alt.summary.arrival_datetime, sel.arrival_datetime)
+      : null; /* > 0 => alternative arrives earlier */
+
+  const gain: number | null = alt
+    ? alt.arrival_improvement_mins !== null
+      ? Math.round(alt.arrival_improvement_mins)
+      : arrivalFallback
+    : null;
+
+  /* Canonical arrival clause shared by bullet and plain-language note. */
+  const arrivalClause =
+    gain === null
+      ? null
+      : gain <= 0
+        ? "arrives at the same time"
+        : `arrives ${gain} ${plural(gain)} earlier`;
+
+  /* Sanitized backend ranking bullets, with any backend "Arrives ..." bullet
+     replaced by the canonical figure so all surfaces agree exactly. */
+  const sanitizedReasons: string[] = (alt?.ranking_reasons ?? [])
+    .map(plainReason)
+    .filter((r): r is string => r !== null)
+    .filter((r) => !/^arrives\b/i.test(r));
+
+  const plainAltReasons: string[] =
+    gain !== null && gain > 0
+      ? [`Arrives ${gain} ${plural(gain)} earlier.`, ...sanitizedReasons]
+      : sanitizedReasons;
+
+  let plainNote: string | null = null;
+  if (alt && sel && (depDelta !== null || arrivalClause !== null)) {
+    const depClause =
+      depDelta === null
+        ? null
+        : depDelta === 0
+          ? "your bus and the alternative depart at the same time"
+          : `the alternative leaves ${Math.abs(depDelta)} ${plural(depDelta)} ${
+              depDelta > 0 ? "later" : "earlier"
+            } than your bus`;
+
+    const body = depClause
+      ? depClause + (arrivalClause ? ` and ${arrivalClause}` : "")
+      : arrivalClause !== null
+        ? `the alternative ${arrivalClause}`
+        : "";
+
+    plainNote =
+      "In plain terms: " +
+      body +
+      (depDelta !== null && depDelta > 0 && gain !== null && gain > 0
+        ? " — you wait a little longer at the stop, but you reach your destination sooner."
+        : ".");
+    if (!plainNote.endsWith(".")) plainNote += ".";
+  }
 
   return (
     <section className="decision-section">
@@ -108,7 +215,8 @@ export default function DecisionCard({ decision }: DecisionCardProps) {
         */}
         {(sel || alt) ? (
           alt ? (
-            /* Case A: compare */
+            /* Case A: compare + plain-language note */
+            <>
             <div className="journey-compare">
               {sel && (
                 <div className="compare-col compare-selected">
@@ -135,9 +243,9 @@ export default function DecisionCard({ decision }: DecisionCardProps) {
               <div className="compare-col compare-alt">
                 <span className="compare-label">
                   Alternative
-                  {alt.arrival_improvement_mins !== null && (
+                  {gain !== null && gain > 0 && (
                     <span className="compare-saving">
-                      {" "}· {Math.round(alt.arrival_improvement_mins)} min earlier
+                      {" "}· {gain} min earlier
                     </span>
                   )}
                 </span>
@@ -158,15 +266,19 @@ export default function DecisionCard({ decision }: DecisionCardProps) {
                     </span>
                   )}
                 </div>
-                {alt.ranking_reasons.length > 0 && (
+                {plainAltReasons.length > 0 && (
                   <ul className="ranking-reasons">
-                    {alt.ranking_reasons.map((r, i) => (
+                    {plainAltReasons.map((r, i) => (
                       <li key={i}>{r}</li>
                     ))}
                   </ul>
                 )}
               </div>
             </div>
+            {plainNote && (
+              <p className="compare-plainnote">{plainNote}</p>
+            )}
+            </>
           ) : sel ? (
             /* Case B: WAIT — single journey summary, full width */
             <div className="journey-summary-solo">

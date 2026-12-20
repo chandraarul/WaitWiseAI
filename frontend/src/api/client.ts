@@ -21,7 +21,21 @@ import type {
   StopsSearchResponse,
 } from "./types";
 
-const BASE_URL = "http://127.0.0.1:8000";
+/**
+ * Backend base URL resolution.
+ *
+ * Production/remote deployments set VITE_API_BASE_URL at build time (for
+ * example "/api" behind a reverse proxy, or an absolute service URL).  When
+ * the variable is absent or blank — i.e. plain local development — the
+ * historical local backend address is used.  Trailing slashes in the
+ * configured value are stripped so endpoint paths always join cleanly.
+ */
+const CONFIGURED_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ?? ""
+).replace(/\/+$/, "");
+
+const BASE_URL =
+  CONFIGURED_BASE_URL === "" ? "http://127.0.0.1:8000" : CONFIGURED_BASE_URL;
 
 /** Raised when the backend returns a non-2xx response. */
 export class ApiError extends Error {

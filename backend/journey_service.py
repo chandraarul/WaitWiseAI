@@ -175,6 +175,12 @@ def search_journeys(
                     "journey_minutes": row["journey_minutes"],
                     "route_details": (
                         f"{first_route} -> {second_route}"
+                        + (
+                            f" via {transfer_stop_name}"
+                            if transfer_stop_name
+                            and transfer_stop_name != "Unknown stop"
+                            else ""
+                        )
                     ),
                     "transfer_stop": transfer_stop_name,
                     "transfer_wait_minutes": (

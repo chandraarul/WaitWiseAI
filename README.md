@@ -168,3 +168,43 @@ Not yet done: image builds/`compose up` are untested (Docker unavailable on the 
 ## Licence
 
 > **To be confirmed.** GTFS redistribution terms (DTC/DIMTS) must be verified before this repository is made public. See [data/README.md](data/README.md).
+
+
+
+## Application Screenshots
+
+### Landing Page
+
+![WaitWise AI landing page](images/landing1.png)
+
+![Landing page features](images/landing2.png)
+
+### Journey Planner
+
+![Journey planner](images/planjourney1.png)
+
+![Journey options](images/planjourney2.png)
+
+![Journey planner results](images/planjourney3.png)
+
+### WAIT / SWITCH Recommendations
+
+![WAIT recommendation](images/decision1.png)
+
+![SWITCH recommendation](images/decision2.png)
+
+### Community Reports
+
+![Community reports](images/report1.png)
+
+![Report submission](images/report2.png)
+
+![Report details](images/report3.png)
+
+### How It Works
+
+![How WaitWise AI works](images/how1.png)
+
+![Data sources and decision logic](images/how2.png)
+
+![Limitations and explanations](images/how3.png)

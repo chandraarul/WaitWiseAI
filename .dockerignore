@@ -38,5 +38,4 @@ data/raw/Version1/__MACOSX
 
 # Docker/compose files themselves
 docker-compose.yml
-docker/
 .dockerignore

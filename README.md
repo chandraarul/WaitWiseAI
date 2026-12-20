@@ -6,7 +6,7 @@
 
 ## 1. Project Overview
 
-WaitWise AI is a web application that helps Delhi-NCR commuters make a confident, real-time decision at a bus stop during winter disruptions: **wait** for the selected bus, or **switch** to a better alternative. It combines the official Delhi GTFS timetable, current weather from Open-Meteo, and anonymous crowd-sourced stop reports into a single, explained recommendation. All journey times are **scheduled estimates**; there is no live vehicle tracking.
+WaitWise AI is a web application that helps Delhi-NCR commuters make an informed decision at a bus stop during winter disruptions: **wait** for the selected bus, or **switch** to a better alternative. It uses the official Delhi GTFS **scheduled timetable** to find and compare journeys, adds current weather context from Open-Meteo, and surfaces anonymous crowd-sourced stop reports alongside the recommendation. All journey times are **scheduled estimates**; there is no live bus tracking or real-time vehicle data.
 
 ---
 
@@ -98,7 +98,7 @@ flowchart TD
 
     WEATHER[("Open-Meteo API\napi.open-meteo.com\n— free, no key")]
 
-    Client -- "HTTPS :8080" --> NGINX
+    Client -- "HTTP :8080" --> NGINX
     NGINX -- "proxy /api/ → :8000" --> UVICORN
     UVICORN --> JP
     UVICORN --> ETA
@@ -109,8 +109,8 @@ flowchart TD
     CS -- "atomic JSON write" --> REPORTS
     WS -- "urllib HTTPS" --> WEATHER
     JP --> ETA --> DE
-    WS --> DE
-    CS --> DE
+    WS -. "context (displayed alongside verdict)" .-> UVICORN
+    CS -. "context (displayed alongside verdict)" .-> UVICORN
 ```
 
 ---
@@ -171,9 +171,46 @@ EC2 instance
 
 ## 10. Screenshots
 
-> No screenshots are currently stored in the repository. To add them, place images under `images/` and reference them here.
->
-> **Demo video:** `<!-- TODO: add YouTube or Loom link -->`
+### Landing page
+
+![Landing page](images/landing1.png)
+*The entry point for commuters — headline, three feature cards, and a "Plan my journey" call to action.*
+
+### Journey Planner
+
+![Journey planner — stop search](images/planjourney1.png)
+*Searching for origin and destination stops by name (debounced GTFS search).*
+
+![Journey planner — journey results](images/planjourney2.png)
+*Scheduled journey options with departure/arrival times, duration, and a "Should I wait or switch?" trigger.*
+
+### WAIT / SWITCH Decision
+
+![WAIT recommendation](images/decision1.png)
+*A WAIT verdict: no feasible alternative arrives meaningfully earlier; the selected journey is confirmed.*
+
+![SWITCH recommendation](images/decision2.png)
+*A SWITCH verdict: an alternative arrives earlier, with a plain-language comparison of departure and arrival times.*
+
+### Community Reports
+
+![Community reports page](images/report1.png)
+*Anonymous commuter observations — submit a report or browse active reports with TrustScore breakdowns.*
+
+### How It Works
+
+![How it works page](images/how1.png)
+*Plain-language explanation of WAIT, SWITCH and INSUFFICIENT_DATA; data sources; and honest limitations.*
+
+### AWS Deployment
+
+![EC2 instance running Docker Compose](images/EC2.png)
+*The EC2 instance serving WaitWise AI via Docker Compose.*
+
+![EC2 Instances console](images/Instances.png)
+*AWS EC2 Instances console showing the running deployment.*
+
+**Demo video:** `<!-- TODO: add YouTube or Loom link -->`
 
 ---
 
